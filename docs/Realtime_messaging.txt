@@ -1,0 +1,137 @@
+# Roadmap: Real-Time Messaging Platform (Spring Boot + WebSockets + JWT + CI/CD)
+
+This roadmap builds the project in four phases, matching each bullet in your target description. Aim for ~4–8 weeks depending on your pace, treating each phase as a milestone you can commit to Git and document (great for interviews).
+
+---
+
+## Phase 1: Core Real-Time Messaging Service (Weeks 1–2)
+
+**Goal:** Spring Boot app with WebSockets + stateless REST APIs for scalable chat.
+
+1. **Project setup**
+   - Spring Boot 3.x, Java 17+, Maven/Gradle.
+   - Modules: `chat-service` (core), later split into `auth-service` if you want microservices.
+2. **Data model**
+   - Entities: `User`, `ChatRoom`, `Message`, `MessageStatus` (sent/delivered/read).
+   - Use PostgreSQL or MySQL; Spring Data JPA for persistence.
+3. **REST APIs (stateless)**
+   - `POST /api/rooms` – create chat room
+   - `GET /api/rooms/{id}/messages` – paginated history
+   - `POST /api/messages` – send message (fallback for non-WS clients)
+   - Design for statelessness: no server-side session state, JWT carries identity (Phase 2).
+4. **WebSocket layer**
+   - Use `spring-boot-starter-websocket` with STOMP over SockJS for browser compatibility.
+   - `@Configuration` class implementing `WebSocketMessageBrokerConfigurer`, register `/ws` endpoint, enable a simple broker (`/topic`, `/queue`) or plug in RabbitMQ/Redis as a broker relay for scale.
+   - Message flow: client connects to `/ws` → subscribes to `/topic/room.{roomId}` → sends to `/app/chat.send` → controller persists + broadcasts.
+5. **Scalability considerations**
+   - Externalize the WebSocket message broker (Redis Pub/Sub or RabbitMQ STOMP relay) so multiple app instances can share broadcast state — this is what makes it "scalable," not just a single in-memory broker.
+   - Add Redis for presence/online-status tracking.
+6. **Testing**
+   - Unit tests (JUnit5, Mockito) for services.
+   - Integration test for WebSocket handshake using `WebSocketStompClient`.
+
+**Deliverable:** A working chat app (Postman for REST, a simple HTML/JS or Postman WS client for messaging) with multi-instance capable architecture.
+
+---
+
+## Phase 2: Security — Spring Security + JWT (Week 3)
+
+**Goal:** Secure both REST and WebSocket endpoints.
+
+1. **Auth service**
+   - `POST /api/auth/register`, `POST /api/auth/login` issuing JWT access + refresh tokens.
+   - Password hashing via `BCryptPasswordEncoder`.
+2. **Spring Security configuration**
+   - Stateless `SecurityFilterChain` (`SessionCreationPolicy.STATELESS`).
+   - Custom `JwtAuthenticationFilter` validating tokens on each request.
+   - Role-based access (`ROLE_USER`, `ROLE_ADMIN`) with `@PreAuthorize`.
+3. **Securing WebSockets**
+   - Pass JWT in the STOMP CONNECT header (not query param, to avoid logging leaks).
+   - Custom `ChannelInterceptor` to validate the token during the `CONNECT` frame and attach the authenticated `Principal` to the session.
+4. **Token lifecycle**
+   - Short-lived access tokens (~15 min), refresh token rotation endpoint.
+   - Token blacklisting/logout via Redis (store revoked JTIs with TTL).
+5. **Hardening**
+   - CORS config, rate limiting (Bucket4j) on auth endpoints, input validation (`@Valid`).
+
+**Deliverable:** All REST + WebSocket traffic requires a valid JWT; document the auth flow with a sequence diagram.
+
+---
+
+## Phase 3: CI/CD Pipeline — Jenkins, Docker, Kubernetes (Weeks 4–5)
+
+**Goal:** Automate build → test → containerize → deploy.
+
+1. **Containerize**
+   - Multi-stage `Dockerfile` (build with Maven image, run on a slim JRE image).
+   - `docker-compose.yml` for local dev: app + Postgres + Redis + RabbitMQ.
+2. **Jenkins pipeline (`Jenkinsfile`, declarative)**
+   - Stages: `Checkout` → `Build` → `Unit Tests` → `Static Analysis (SonarQube)` → `Docker Build` → `Push to Registry (DockerHub/ECR)` → `Deploy`.
+   - Use Jenkins credentials store for registry/K8s secrets — never hardcode.
+3. **Kubernetes manifests**
+   - `Deployment`, `Service` (ClusterIP + Ingress), `ConfigMap` for env config, `Secret` for JWT signing key/DB creds.
+   - `HorizontalPodAutoscaler` to demonstrate scaling under load — ties directly back to "scalable user chats."
+   - If using Redis Pub/Sub for WebSocket fan-out, deploy Redis as a `StatefulSet` or use a managed instance.
+4. **Deployment strategy**
+   - Rolling updates by default; consider a blue-green or canary step using `kubectl` or Argo Rollouts if you want to go further.
+5. **Jenkins → K8s integration**
+   - Jenkins agent with `kubectl`/`helm` configured, or use a Kubernetes plugin so Jenkins deploys via `kubectl apply -f k8s/` or a Helm chart you author for the app.
+
+**Deliverable:** A push to `main` triggers Jenkins, which builds, tests, containerizes, and deploys to a K8s cluster automatically.
+
+---
+
+## Phase 4: Infrastructure Automation & Disaster Recovery — Ansible (Weeks 6–7)
+
+**Goal:** Automate cluster provisioning and prove recoverability.
+
+1. **Ansible-driven VM orchestration**
+   - Inventory files defining master/worker nodes (can be VMs via Vagrant/VirtualBox locally, or cloud VMs on AWS/GCP free tier).
+   - Playbooks: `install-docker.yml`, `install-kubeadm.yml`, `init-master.yml`, `join-workers.yml`.
+   - Use Ansible roles to keep playbooks modular (`common`, `k8s-master`, `k8s-worker`).
+2. **Cluster bootstrap automation**
+   - One playbook that provisions VMs → installs container runtime → initializes `kubeadm` cluster → installs a CNI (Calico/Flannel) → joins worker nodes — fully hands-off.
+3. **Disaster recovery workflows**
+   - **etcd backup/restore**: scheduled `etcdctl snapshot save`, playbook to restore from snapshot.
+   - **Velero** for backing up K8s resources + persistent volumes to object storage (S3/MinIO); playbook/runbook to trigger a restore into a fresh cluster.
+   - **Database DR**: automated PostgreSQL backups (`pg_dump`/WAL archiving) with a documented restore playbook.
+   - **Chaos test**: intentionally kill a node/pod and run your recovery playbook to prove RTO/RPO — document actual recovery time.
+4. **High availability**
+   - Multi-master control plane (or document why single-master + managed DR is the trade-off you chose) and pod anti-affinity rules so app pods spread across nodes.
+
+**Deliverable:** Running `ansible-playbook provision-cluster.yml` builds a working K8s cluster from bare VMs, and a documented/tested DR runbook restores it after simulated failure.
+
+---
+
+## Suggested Repo Structure
+
+```
+realtime-chat-platform/
+├── chat-service/          # Spring Boot app (REST + WebSocket)
+├── auth-service/          # (optional) separate microservice
+├── k8s/                   # Deployment, Service, HPA, Ingress manifests
+├── ansible/               # roles/, playbooks/, inventory/
+├── Jenkinsfile
+├── Dockerfile
+├── docker-compose.yml
+└── docs/
+    ├── architecture-diagram.png
+    ├── auth-flow.png
+    └── dr-runbook.md
+```
+
+## How to Present This on Your Resume/Interview
+
+- Keep the bullets you already have — this roadmap makes each one true and demonstrable.
+- Be ready to whiteboard: WebSocket broadcast fan-out across pods, JWT validation in STOMP CONNECT, and the Jenkins→K8s deploy flow — these are the most commonly probed areas.
+- Have actual numbers ready (e.g., "handled X concurrent WS connections per pod," "recovery time under Y minutes") — even rough benchmarks from local testing add credibility.
+
+## Suggested Timeline
+
+| Week | Focus |
+|------|-------|
+| 1–2  | Chat service: REST + WebSocket + broker + DB |
+| 3    | Spring Security + JWT (REST & WS) |
+| 4–5  | Docker, Jenkins pipeline, K8s deployment + HPA |
+| 6–7  | Ansible cluster provisioning + DR workflows |
+| 8    | Polish, load testing, documentation, diagrams |
