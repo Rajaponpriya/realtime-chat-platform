@@ -1,12 +1,14 @@
 package com.realtimechat.chat.controller;
 
+import com.realtimechat.chat.dto.CreateRoomRequest;
 import com.realtimechat.chat.entity.ChatRoom;
 import com.realtimechat.chat.service.ChatRoomService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/rooms")
@@ -24,10 +26,9 @@ public class ChatRoomController {
     }
 
     @PostMapping
-    public ResponseEntity<ChatRoom> createRoom(@RequestBody Map<String, String> request) {
-        String name = request.get("name");
-        ChatRoom createdRoom = chatRoomService.createRoom(name);
-        return ResponseEntity.ok(createdRoom);
+    public ResponseEntity<ChatRoom> createRoom(@Valid @RequestBody CreateRoomRequest request) {
+        ChatRoom createdRoom = chatRoomService.createRoom(request.getName());
+        return ResponseEntity.status(HttpStatus.CREATED).body(createdRoom);
     }
 
     @GetMapping("/{id}")
