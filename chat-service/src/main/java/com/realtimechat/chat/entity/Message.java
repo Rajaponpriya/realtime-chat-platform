@@ -21,6 +21,10 @@ public class Message {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20) default 'SENT' not null")
+    private MessageStatus status = MessageStatus.SENT;
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
@@ -48,6 +52,14 @@ public class Message {
 
     public String getContent() {
         return content;
+    }
+
+    public MessageStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(MessageStatus status) {
+        this.status = status;
     }
 
     public LocalDateTime getCreatedAt() {
