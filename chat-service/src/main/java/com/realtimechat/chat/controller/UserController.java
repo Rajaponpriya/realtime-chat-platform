@@ -3,6 +3,8 @@ package com.realtimechat.chat.controller;
 import com.realtimechat.chat.dto.CreateUserRequest;
 import com.realtimechat.chat.dto.UserResponse;
 import com.realtimechat.chat.service.UserService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,11 +22,11 @@ public class UserController {
 
     @PostMapping
     public ResponseEntity<UserResponse> createUser(
-            @RequestBody CreateUserRequest request) {
+            @Valid @RequestBody CreateUserRequest request) {
 
         UserResponse createdUser = userService.createUser(request);
 
-        return ResponseEntity.ok(createdUser);
+        return ResponseEntity.status(HttpStatus.CREATED).body(createdUser);
     }
 
     @GetMapping
